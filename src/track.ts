@@ -1,43 +1,17 @@
 import { CatmullRomCurve3, Vector3 } from 'three';
 import { CONFIG } from './config';
-
-/** 코너 꼭짓점. 직선으로 잇고 반지름 r의 원호로 깎은 뒤 닫힌 스플라인의 제어점으로 쓴다. */
-interface Corner {
-  x: number;
-  z: number;
-  r: number;
-  y: number;
-}
-
-const LAYOUT: Corner[] = [
-  { x: 20, z: 0, r: 0, y: 15 }, // 해안 직선 중간의 완만한 언덕
-  { x: 255, z: 0, r: 95, y: 12 }, // 고속 코너
-  { x: 300, z: -235, r: 48, y: 25 }, // 오르막
-  { x: 205, z: -255, r: 42, y: 30 }, // S자
-  { x: 125, z: -190, r: 42, y: 34 },
-  { x: 40, z: -252, r: 42, y: 38 },
-  { x: -80, z: -240, r: 20, y: 43 }, // 정상 헤어핀 (꼭짓점 2개로 180도)
-  { x: -74, z: -192, r: 20, y: 42 },
-  { x: 120, z: -128, r: 21, y: 24 }, // 내리막 끝 헤어핀
-  { x: 96, z: -78, r: 21, y: 22 },
-  { x: -80, z: -92, r: 70, y: 17 }, // 완만한 꺾임
-  { x: -250, z: -72, r: 34, y: 11 }, // 해안으로 복귀
-  { x: -250, z: 0, r: 34, y: 11 },
-];
-
-/** 출발선: 해안 직선 위의 x 좌표 */
-const START_X = -140;
+import { COURSES, type Corner, type Course } from './courses';
 
 const mod = (a: number, n: number) => ((a % n) + n) % n;
 
-function controlPoints(): Vector3[] {
-  const n = LAYOUT.length;
+function controlPoints(layout: Corner[]): Vector3[] {
+  const n = layout.length;
   const flat: Vector3[] = [];
   const knots: { index: number; y: number }[] = [];
   for (let i = 0; i < n; i++) {
-    const p = LAYOUT[i];
-    const a = LAYOUT[mod(i - 1, n)];
-    const b = LAYOUT[(i + 1) % n];
+    const p = layout[i];
+    const a = layout[mod(i - 1, n)];
+    const b = layout[(i + 1) % n];
     const d1 = new Vector3(p.x - a.x, 0, p.z - a.z).normalize();
     const d2 = new Vector3(b.x - p.x, 0, b.z - p.z).normalize();
     const theta = Math.atan2(d1.x * d2.z - d1.z * d2.x, d1.dot(d2));
@@ -118,8 +92,8 @@ export class Track {
   /** 출발선부터의 체크포인트 거리. [0] = 출발선 */
   readonly checkpoints: number[];
 
-  constructor() {
-    const curve = new CatmullRomCurve3(controlPoints(), true, 'centripetal');
+  constructor({ layout, startX }: Course = COURSES[0]) {
+    const curve = new CatmullRomCurve3(controlPoints(layout), true, 'centripetal');
     curve.arcLengthDivisions = 6000;
     const count = Math.round(curve.getLength());
     let points = curve.getSpacedPoints(count).slice(0, count);
@@ -127,7 +101,7 @@ export class Track {
     // 출발선이 samples[0]이 되도록 회전
     let first = 0;
     points.forEach((p, i) => {
-      if (Math.abs(p.z) < 1 && Math.abs(p.x - START_X) < Math.abs(points[first].x - START_X)) first = i;
+      if (Math.abs(p.z) < 1 && Math.abs(p.x - startX) < Math.abs(points[first].x - startX)) first = i;
     });
     if (Math.abs(points[first].z) > 1) throw new Error('출발선이 직선 위에 없습니다');
     points = [...points.slice(first), ...points.slice(0, first)];

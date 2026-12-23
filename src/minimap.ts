@@ -7,10 +7,10 @@ const MARGIN = 24;
 
 /** 위에서 내려다본 트랙 전체 지도. SVG 좌표 = 월드의 (x, z) 그대로 쓴다. */
 export class Minimap {
-  private readonly rivals: SVGElement[];
-  private readonly player: SVGElement;
+  private rivals: SVGElement[] = [];
+  private player!: SVGElement;
 
-  constructor(track: Track) {
+  show(track: Track) {
     const xs = track.samples.map((p) => p.x);
     const zs = track.samples.map((p) => p.z);
     const x = Math.min(...xs) - MARGIN;

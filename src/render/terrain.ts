@@ -11,14 +11,15 @@ import {
   type IUniform,
 } from 'three';
 import type { Track } from '../track';
-import type { Surface, SurfaceName } from './bake';
+import type { Surface } from './bake';
 import { fbm, lerp, smoothstep } from './noise';
 import { waterNormal } from './textures';
 
-export type Surfaces = Record<SurfaceName, Surface>;
+/** 코스마다 다른 텍스처를 같은 역할에 끼워 쓴다. 사막에서는 grass 자리에 모래, litter 자리에 굳은 땅이 온다. */
+export type Surfaces = Record<'rock' | 'grass' | 'litter' | 'gravel', Surface>;
 
 /** 가운데는 촘촘하고 바깥으로 갈수록 성긴 격자 좌표 */
-function axis(from: number, to: number, cell: number, outer: number, growth: number) {
+export function axis(from: number, to: number, cell: number, outer: number, growth: number) {
   const mid: number[] = [];
   for (let v = from; v <= to; v += cell) mid.push(v);
   const lo: number[] = [];
@@ -60,18 +61,32 @@ export function forest(x: number, z: number) {
   return smoothstep(0.5, 0.6, patch);
 }
 
-/** 해안 지형. 격자를 한 번 만들어 두고 메시, 식생, 바다가 함께 쓴다. */
-export class Land {
-  readonly xs = axis(-330, 390, 3, 66, 1.062);
-  readonly zs = axis(-330, 90, 3, 66, 1.062);
+/** 지면을 덮은 것: 바위, 풀 대신 드러난 흙, 색조, 마른 정도 */
+export interface Cover {
+  rock: number;
+  litter: number;
+  tint: readonly [number, number, number];
+  dry: number;
+}
+
+export interface RoadNear {
+  /** 중심선까지의 거리 */
+  dist: number;
+  /** 가까운 도로의 높이 */
+  y: number;
+  /** 넓은 범위에서 평균 낸 도로 높이 */
+  wide: number;
+}
+
+/** 코스의 지형. 격자를 한 번 만들어 두고 메시, 식생, 바다가 함께 쓴다. */
+export abstract class Land {
   readonly heights: Float32Array;
   readonly roads: Float32Array;
   private readonly slopes: Float32Array;
   private readonly center;
 
-  constructor(track: Track) {
+  constructor(track: Track, readonly xs: number[], readonly zs: number[]) {
     this.center = track.samples.filter((_, i) => i % 3 === 0);
-    const { xs, zs } = this;
     const n = xs.length * zs.length;
     this.heights = new Float32Array(n);
     this.roads = new Float32Array(n);
@@ -93,6 +108,10 @@ export class Land {
       }
   }
 
+  protected abstract shape(x: number, z: number, road: RoadNear): number;
+  /** 풀·낙엽·마른 정도와 색조. 지형 메시와 그 위의 풀이 같은 값을 써서 색이 이어진다. */
+  abstract cover(x: number, z: number, p: LandPoint): Cover;
+
   at(x: number, z: number): LandPoint {
     const { xs, zs } = this;
     const i = cellOf(xs, x);
@@ -105,18 +124,29 @@ export class Land {
   }
 
   /** 가장 가까운 중심선까지의 거리와, 거리로 가중한 도로 높이 */
-  private nearRoad(x: number, z: number) {
+  private nearRoad(x: number, z: number): RoadNear {
     let best = Infinity;
     let ys = 0;
     let ws = 0;
+    let wide = 0;
+    let wideW = 0;
     for (const p of this.center) {
       const sq = (p.x - x) ** 2 + (p.z - z) ** 2 + 0.01;
       const w = 1 / (sq * sq * sq);
       ys += p.y * w;
       ws += w;
+      const ww = 1 / (sq + 2500) ** 2;
+      wide += p.y * ww;
+      wideW += ww;
       if (sq < best) best = sq;
     }
-    return { dist: Math.sqrt(best), y: ys / ws };
+    return { dist: Math.sqrt(best), y: ys / ws, wide: wide / wideW };
+  }
+}
+
+export class CoastLand extends Land {
+  constructor(track: Track) {
+    super(track, axis(-330, 390, 3, 66, 1.062), axis(-330, 90, 3, 66, 1.062));
   }
 
   private natural(x: number, z: number) {
@@ -144,15 +174,14 @@ export class Land {
     return y;
   }
 
-  private shape(x: number, z: number, road: { dist: number; y: number }) {
+  protected shape(x: number, z: number, road: RoadNear) {
     if (road.dist < 13) return road.y - 0.75;
     const n = this.natural(x, z);
     // 도로보다 낮은 쪽(바다)은 가파르게, 높은 쪽(산)은 완만하게 잇는다
     return lerp(road.y - 0.75, n, smoothstep(13, n < road.y ? 38 : 58, road.dist));
   }
 
-  /** 풀·낙엽·마른 정도와 색조. 지형 메시와 그 위의 풀이 같은 값을 써서 색이 이어진다. */
-  cover(x: number, z: number, p: LandPoint) {
+  cover(x: number, z: number, p: LandPoint): Cover {
     const rough = fbm(x / 9, z / 9, 3, 41);
     const f = forest(x, z) * smoothstep(5, 9, p.y);
     const rock = smoothstep(0.78, 1.2, p.slope + (rough - 0.5) * 0.9 + (fbm(x / 55, z / 55, 3, 45) - 0.5) * 0.5);
@@ -166,7 +195,7 @@ export class Land {
   }
 }
 
-export function buildTerrain(land: Land, surfaces: Surfaces) {
+export function buildTerrain(land: Land, material: MeshStandardMaterial) {
   const { xs, zs, heights } = land;
   const pos: number[] = [];
   const cover: number[] = [];
@@ -193,18 +222,18 @@ export function buildTerrain(land: Land, surfaces: Surfaces) {
   geo.setAttribute('tint', new Float32BufferAttribute(tint, 3));
   geo.setIndex(index);
   geo.computeVertexNormals();
-  const mesh = new Mesh(geo, landMaterial(surfaces, true));
+  const mesh = new Mesh(geo, material);
   mesh.receiveShadow = mesh.castShadow = true;
   return mesh;
 }
 
 /**
- * 지형과 바위가 함께 쓰는 재질. 세 방향에서 투영한 암석에 풀, 낙엽, 자갈 해변을 높이 기준으로 섞는다.
+ * 지형과 바위가 함께 쓰는 재질의 뼈대. surface는 col, gBump, gRough를 정하는 GLSL이다.
  * ground = false면 암석만 쓴다(흩어진 바위).
  */
-export function landMaterial(surfaces: Surfaces, ground: boolean) {
+export function earthMaterial(name: string, surfaces: Surfaces, ground: boolean, surface: string, header = '', extra: Record<string, IUniform> = {}) {
   const mat = new MeshStandardMaterial({ roughness: 0.95 });
-  const uniforms: Record<string, IUniform> = {};
+  const uniforms = { ...extra };
   for (const [name, s] of Object.entries(surfaces)) {
     uniforms[`${name}C`] = { value: s.color };
     uniforms[`${name}N`] = { value: s.normal };
@@ -249,57 +278,65 @@ export function landMaterial(surfaces: Surfaces, ground: boolean) {
           vec2 a = texture2D(rockN, p.zy).xy * 2.0 - 1.0, b = texture2D(rockN, p.xz).xy * 2.0 - 1.0, c = texture2D(rockN, p.xy).xy * 2.0 - 1.0;
           return vec3(0.0, a.y, a.x) * w.x + vec3(b.x, 0.0, b.y) * w.y + vec3(c.xy, 0.0) * w.z;
         }
-        vec3 flatN(sampler2D t, vec2 uv) { vec2 n = texture2D(t, uv).xy * 2.0 - 1.0; return vec3(n.x, 0.0, n.y); }`,
+        vec3 flatN(sampler2D t, vec2 uv) { vec2 n = texture2D(t, uv).xy * 2.0 - 1.0; return vec3(n.x, 0.0, n.y); }
+        ${header}`,
       )
       .replace(
         '#include <map_fragment>',
-        `vec3 gn = normalize(vWn);
-        vec3 bw = pow(abs(gn), vec3(6.0)); bw /= bw.x + bw.y + bw.z;
-        float dist = distance(vWp, cameraPosition);
-        float far = smoothstep(40.0, 260.0, dist);
-        // 가까이는 잔무늬, 멀리는 큰 무늬가 보이게 두 배율을 섞는다
-        vec4 r1 = tri(rockC, vWp * 0.17, bw), r2 = tri(rockC, vWp * 0.031 + 0.37, bw), r3 = tri(rockC, vWp * 0.0061 + 0.71, bw);
-        vec3 rock = mix(r1.rgb * r1.rgb, r2.rgb * r2.rgb, 0.35 + 0.45 * far) * (0.4 + 0.85 * r3.a);
-        float rockH = mix(r1.a, r2.a, 0.5);
-        gBump = triN(vWp * 0.17, bw) * (1.0 - 0.6 * far) + triN(vWp * 0.031 + 0.37, bw) * 1.3 + triN(vWp * 0.0061 + 0.71, bw) * far;
-        vec3 col = rock;
-        gRough = 0.88;
-        #ifdef GROUND
-          vec2 uv = vWp.xz;
-          vec4 g1 = texture2D(grassC, uv * 0.36), g2 = texture2D(grassC, TURN * uv * 0.083);
-          vec3 grass = mix(g1.rgb * g1.rgb, g2.rgb * g2.rgb, 0.3 + 0.5 * far) * vTint * 1.12;
-          vec4 l1 = texture2D(litterC, TURN * uv * 0.31), l2 = texture2D(litterC, uv * 0.071);
-          vec3 litter = mix(l1.rgb * l1.rgb, l2.rgb * l2.rgb, 0.4);
-          vec4 s1 = texture2D(gravelC, uv * 0.19), s2 = texture2D(gravelC, TURN * uv * 0.047);
-          vec3 shingle = mix(s1.rgb * s1.rgb, s2.rgb * s2.rgb, 0.4) * 1.05;
-
-          // 먼 산비탈의 덤불: 실제 식생을 심지 않는 거리에서 점점이 어둡게
-          float scrub = smoothstep(0.42, 0.6, texture2D(litterC, uv * 0.0115).a + texture2D(rockC, TURN * uv * 0.0043).a * 0.9 - 0.32);
-          grass = mix(grass, vec3(0.035, 0.05, 0.018) * (0.7 + g2.a), scrub * smoothstep(130.0, 420.0, dist) * 0.8);
-
-          // 높이가 높은 재질이 위로 드러나게 섞어 경계를 거칠게 한다
-          float wl = smoothstep(0.25, 0.6, vCover.y + (l2.a - g2.a) * 0.5 + (g1.a - 0.35) * -0.45);
-          float wr = smoothstep(0.35, 0.6, vCover.x + (r2.a - 0.5) * 0.8 + (rockH - g1.a) * 0.3);
-          float shore = smoothstep(4.4, 2.2, vWp.y + (r2.a - 0.5) * 3.0) * (1.0 - wr * 0.7);
-          col = mix(grass, litter, wl);
-          gBump = mix(mix(flatN(grassN, uv * 0.36) * 0.8, flatN(litterN, TURN * uv * 0.31) * 0.8, wl), gBump, wr);
-          gBump = mix(gBump, flatN(gravelN, uv * 0.19) * 0.9, shore);
-          col = mix(col, rock, wr);
-          col = mix(col, shingle, shore);
-          float wet = smoothstep(1.3, 0.2, vWp.y);
-          col *= 1.0 - 0.55 * wet;
-          gRough = mix(0.95, 0.35, wet * shore);
-        #endif
+        `${surface}
         diffuseColor.rgb = col;`,
       )
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gRough;')
       .replace('#include <normal_fragment_maps>', 'normal = normalize((viewMatrix * vec4(normalize(gn + gBump * 0.9), 0.0)).xyz);');
   };
+  mat.customProgramCacheKey = () => `earth ${name}`;
   return mat;
 }
 
+/** 해안: 암석에 풀, 낙엽, 자갈 해변을 높이 기준으로 섞는다 */
+const COAST = /* glsl */ `
+  vec3 gn = normalize(vWn);
+  vec3 bw = pow(abs(gn), vec3(6.0)); bw /= bw.x + bw.y + bw.z;
+  float dist = distance(vWp, cameraPosition);
+  float far = smoothstep(40.0, 260.0, dist);
+  // 가까이는 잔무늬, 멀리는 큰 무늬가 보이게 두 배율을 섞는다
+  vec4 r1 = tri(rockC, vWp * 0.17, bw), r2 = tri(rockC, vWp * 0.031 + 0.37, bw), r3 = tri(rockC, vWp * 0.0061 + 0.71, bw);
+  vec3 rock = mix(r1.rgb * r1.rgb, r2.rgb * r2.rgb, 0.35 + 0.45 * far) * (0.4 + 0.85 * r3.a);
+  float rockH = mix(r1.a, r2.a, 0.5);
+  gBump = triN(vWp * 0.17, bw) * (1.0 - 0.6 * far) + triN(vWp * 0.031 + 0.37, bw) * 1.3 + triN(vWp * 0.0061 + 0.71, bw) * far;
+  vec3 col = rock;
+  gRough = 0.88;
+  #ifdef GROUND
+    vec2 uv = vWp.xz;
+    vec4 g1 = texture2D(grassC, uv * 0.36), g2 = texture2D(grassC, TURN * uv * 0.083);
+    vec3 grass = mix(g1.rgb * g1.rgb, g2.rgb * g2.rgb, 0.3 + 0.5 * far) * vTint * 1.12;
+    vec4 l1 = texture2D(litterC, TURN * uv * 0.31), l2 = texture2D(litterC, uv * 0.071);
+    vec3 litter = mix(l1.rgb * l1.rgb, l2.rgb * l2.rgb, 0.4);
+    vec4 s1 = texture2D(gravelC, uv * 0.19), s2 = texture2D(gravelC, TURN * uv * 0.047);
+    vec3 shingle = mix(s1.rgb * s1.rgb, s2.rgb * s2.rgb, 0.4) * 1.05;
+
+    // 먼 산비탈의 덤불: 실제 식생을 심지 않는 거리에서 점점이 어둡게
+    float scrub = smoothstep(0.42, 0.6, texture2D(litterC, uv * 0.0115).a + texture2D(rockC, TURN * uv * 0.0043).a * 0.9 - 0.32);
+    grass = mix(grass, vec3(0.035, 0.05, 0.018) * (0.7 + g2.a), scrub * smoothstep(130.0, 420.0, dist) * 0.8);
+
+    // 높이가 높은 재질이 위로 드러나게 섞어 경계를 거칠게 한다
+    float wl = smoothstep(0.25, 0.6, vCover.y + (l2.a - g2.a) * 0.5 + (g1.a - 0.35) * -0.45);
+    float wr = smoothstep(0.35, 0.6, vCover.x + (r2.a - 0.5) * 0.8 + (rockH - g1.a) * 0.3);
+    float shore = smoothstep(4.4, 2.2, vWp.y + (r2.a - 0.5) * 3.0) * (1.0 - wr * 0.7);
+    col = mix(grass, litter, wl);
+    gBump = mix(mix(flatN(grassN, uv * 0.36) * 0.8, flatN(litterN, TURN * uv * 0.31) * 0.8, wl), gBump, wr);
+    gBump = mix(gBump, flatN(gravelN, uv * 0.19) * 0.9, shore);
+    col = mix(col, rock, wr);
+    col = mix(col, shingle, shore);
+    float wet = smoothstep(1.3, 0.2, vWp.y);
+    col *= 1.0 - 0.55 * wet;
+    gRough = mix(0.95, 0.35, wet * shore);
+  #endif`;
+
+export const landMaterial = (surfaces: Surfaces, ground: boolean) => earthMaterial('coast', surfaces, ground, COAST);
+
 /** 수심에 따라 색이 바뀌고 해안에 거품이 이는 바다 */
-export function buildSea(land: Land) {
+export function buildSea(land: Land, time: { value: number }) {
   const n = 512;
   const half = 760;
   const depth = new Float32Array(n * n);
@@ -309,7 +346,6 @@ export function buildSea(land: Land) {
   tDepth.minFilter = tDepth.magFilter = LinearFilter;
   tDepth.needsUpdate = true;
 
-  const time = { value: 0 };
   const geo = new PlaneGeometry(16000, 16000).rotateX(-Math.PI / 2);
   const mat = new MeshStandardMaterial({ color: 0x04202c, roughness: 0.12 });
   mat.onBeforeCompile = (s) => {
@@ -352,5 +388,5 @@ export function buildSea(land: Land) {
   };
   const mesh = new Mesh(geo, mat);
   mesh.receiveShadow = true;
-  return { mesh, time };
+  return mesh;
 }

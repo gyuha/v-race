@@ -1,5 +1,5 @@
 // 실제 Chrome에서 키보드 이벤트만으로 주행을 검증한다.
-// 사용법: npm run dev 실행 후  node scripts/drive.mjs [race|lap|reverse|edge|menu|shots <거리...>|car]
+// 사용법: npm run dev 실행 후  node scripts/drive.mjs [race|lap|reverse|edge|menu|shots <거리...>|car]   (COURSE=1 사막, 2 설산)
 import { mkdirSync } from 'node:fs';
 import { chromium } from 'playwright';
 
@@ -20,10 +20,10 @@ console.log('로딩(ms):', Date.now() - loadStart);
 await page.waitForTimeout(800);
 
 /** 메뉴에서 라디오를 골라 출발한다 (번호는 메뉴의 순서) */
-async function startRace({ car = 0, rivals = 0, difficulty = 1, laps = 0 } = {}) {
+async function startRace({ course = Number(process.env.COURSE ?? 0), car = 0, rivals = 0, difficulty = 1, laps = 0 } = {}) {
   await page.evaluate((o) => {
     for (const [name, i] of Object.entries(o)) document.querySelector(`input[name=${name}][value="${i}"]`).click();
-  }, { car, rivals, difficulty, laps });
+  }, { course, car, rivals, difficulty, laps });
   await page.keyboard.press('Enter');
   await page.waitForFunction(() => window.__race.mode === 'race' && window.__race.race.started);
 }
@@ -97,7 +97,7 @@ if (mode === 'menu') {
     for (const k of list) await page.keyboard.press(k);
     await page.waitForTimeout(150);
   };
-  await keys('ArrowRight');
+  await keys('ArrowDown', 'ArrowRight');
   await shot('menu-1');
   await keys('ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowDown', 'ArrowRight');
   await shot('menu-2');
@@ -184,7 +184,8 @@ if (mode === 'menu') {
   let last = (await poll()).s;
   let warned = false;
   const t0 = Date.now();
-  while (travelled > -1850 && Date.now() - t0 < 180000) {
+  const lapLength = (await poll()).length;
+  while (travelled > -lapLength - 60 && Date.now() - t0 < 180000) {
     const k = await page.evaluate(() => {
       const { car, track } = window.__race;
       const v = Math.max(5, car.forwardSpeed);

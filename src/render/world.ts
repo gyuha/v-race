@@ -1,8 +1,7 @@
 import {
   ACESFilmicToneMapping,
-  Color,
   DirectionalLight,
-  FogExp2,
+  Group,
   HalfFloatType,
   Mesh,
   MeshBasicMaterial,
@@ -14,7 +13,11 @@ import {
   Vector3,
   WebGLRenderer,
   WebGLRenderTarget,
+  type Color,
+  type FogExp2,
+  type Object3D,
   type PerspectiveCamera,
+  type Texture,
 } from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
@@ -22,15 +25,16 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import type { Course } from '../courses';
 import type { Track } from '../track';
-import { bakeSurface } from './bake';
+import { AIR_GLSL, air } from './atmosphere';
+import { coast } from './coast';
+import { desert } from './desert';
+import type { Dust } from './dust';
 import { LandShadow } from './landShadow';
-import { buildRoad } from './road';
-import { buildScenery } from './scenery';
-import { buildSea, buildTerrain, Land } from './terrain';
-import { buildVegetation, type Vegetation } from './vegetation';
+import { snow } from './snow';
+import type { Vegetation } from './vegetation';
 
-const SUN = new Vector3(-0.42, 0.46, 0.78).normalize();
 const SHADOW_HALF = 60;
 const SKY_GAIN = 0.4;
 
@@ -50,19 +54,52 @@ const SpeedShader = {
     }`,
 };
 
+/** 코스마다 다른 하늘, 빛, 공기와 풍경을 만드는 방법 */
+export interface Look {
+  sun: { dir: Vector3; color: number; power: number };
+  sky: { rayleigh: number; mie: number; mieG: number; cloudCoverage: number; cloudDensity: number };
+  /** 환경광에 섞이는 지면 반사색 */
+  ground: Color;
+  fog: FogExp2;
+  /** 낮게 깔린 먼지. 두께(m) 위로 갈수록 옅어진다 */
+  haze?: { density: number; thickness: number; base: number; color: Color; glow: Color };
+  shadow: { center: Vector3; half: number };
+  build(renderer: WebGLRenderer, track: Track, time: { value: number }): Landscape;
+}
+
+export interface Landscape {
+  terrain: Mesh;
+  /** 그림자를 드리우는 나머지 풍경 */
+  solid: Object3D[];
+  /** 바다, 먼지처럼 그림자를 드리우지 않는 것 */
+  loose: Object3D[];
+  vegetation: Vegetation;
+  dust: Dust | null;
+}
+
+/** 만들어 둔 코스 하나. 다시 고르면 그대로 쓴다. */
+interface Stage {
+  look: Look;
+  land: Landscape;
+  root: Group;
+  shadow: LandShadow;
+  environment: Texture;
+}
+
+const LOOKS: Record<Course['id'], Look> = { coast, desert, snow };
+
 export class World {
   readonly scene = new Scene();
   readonly renderer: WebGLRenderer;
   private readonly composer: EffectComposer;
   private readonly speedPass = new ShaderPass(SpeedShader);
-  private readonly sun = new DirectionalLight(0xffe2bd, 6);
+  private readonly sun = new DirectionalLight();
   private readonly sky = new Sky();
-  private readonly seaTime: { value: number };
-  private readonly vegetation: Vegetation;
-  /** 풍경이 드리우는 그림자. 차처럼 나중에 더하는 물체에도 적용한다. */
-  readonly landShadow: LandShadow;
+  private readonly time = { value: 0 };
+  private readonly stages = new Map<Course['id'], Stage>();
+  private stage!: Stage;
 
-  constructor(track: Track, private readonly camera: PerspectiveCamera, container: HTMLElement) {
+  constructor(private readonly camera: PerspectiveCamera, container: HTMLElement) {
     const { scene } = this;
     const renderer = (this.renderer = new WebGLRenderer({ antialias: false, powerPreference: 'high-performance' }));
     renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
@@ -72,32 +109,21 @@ export class World {
     renderer.shadowMap.type = PCFShadowMap;
     container.append(renderer.domElement);
 
-    // 하늘과, 하늘에서 얻는 환경광
-    const u = this.sky.material.uniforms;
-    u.rayleigh.value = 1.3;
-    u.mieCoefficient.value = 0.004;
-    u.mieDirectionalG.value = 0.78;
-    u.cloudCoverage.value = 0.42;
-    u.cloudDensity.value = 0.45;
-    u.sunPosition.value.copy(SUN);
-    // 직사광·지면 밝기에 맞춰 하늘의 휘도를 낮춘다
-    this.sky.material.fragmentShader = this.sky.material.fragmentShader.replace(
-      '#include <tonemapping_fragment>',
-      `gl_FragColor.rgb *= ${SKY_GAIN.toFixed(2)};\n#include <tonemapping_fragment>`,
-    );
+    // 직사광·지면 밝기에 맞춰 하늘의 휘도를 낮추고, 지평선 가까이에는 먼지를 덮는다
+    const mat = this.sky.material;
+    Object.assign(mat.uniforms, air);
+    mat.fragmentShader = mat.fragmentShader
+      .replace('void main() {', `${AIR_GLSL}\nvoid main() {`)
+      .replace(
+        '#include <tonemapping_fragment>',
+        `gl_FragColor.rgb *= ${SKY_GAIN.toFixed(2)};
+        if (uHaze.x > 0.0) gl_FragColor.rgb = mix(gl_FragColor.rgb, hazeColor(direction), hazeAmount(vec3(direction.x, max(direction.y, 0.0), direction.z) * 20000.0));
+        #include <tonemapping_fragment>`,
+      );
     this.sky.scale.setScalar(8000);
     this.sky.frustumCulled = false;
-    const envScene = new Scene();
-    const ground = new Mesh(new SphereGeometry(50, 32, 16, 0, Math.PI * 2, Math.PI * 0.51, Math.PI * 0.49), new MeshBasicMaterial({ color: new Color(0.16, 0.15, 0.12), side: 2 }));
-    u.showSunDisc.value = 0;
-    envScene.add(this.sky, ground);
-    const pmrem = new PMREMGenerator(renderer);
-    scene.environment = pmrem.fromScene(envScene, 0, 0.1, 10000).texture;
-    scene.environmentIntensity = 1.4;
-    pmrem.dispose();
-    u.showSunDisc.value = 1;
     scene.add(this.sky);
-    scene.fog = new FogExp2(new Color(0.5, 0.6, 0.72), 0.00042);
+    scene.environmentIntensity = 1.4;
 
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
@@ -109,24 +135,6 @@ export class World {
     this.sun.shadow.normalBias = 0.05;
     this.sun.shadow.bias = -0.0002;
     scene.add(this.sun, this.sun.target);
-
-    const surfaces = {
-      rock: bakeSurface(renderer, 'rock', 9),
-      grass: bakeSurface(renderer, 'grass', 5),
-      litter: bakeSurface(renderer, 'litter', 5),
-      gravel: bakeSurface(renderer, 'gravel', 7),
-    };
-    const land = new Land(track);
-    const sea = buildSea(land);
-    this.seaTime = sea.time;
-    this.vegetation = buildVegetation(renderer, track, land, surfaces, sea.time);
-    const terrain = buildTerrain(land, surfaces);
-    const world = [terrain, buildRoad(track, surfaces), buildScenery(track, land, surfaces), this.vegetation.group];
-    scene.add(...world);
-    this.landShadow = new LandShadow(renderer, scene, SUN, new Vector3(30, 0, -170), 560);
-    for (const o of world) this.landShadow.apply(o);
-    terrain.castShadow = false; // 지형 그림자는 구운 것으로 충분하다
-    scene.add(sea.mesh);
 
     const target = new WebGLRenderTarget(1, 1, { type: HalfFloatType, samples: 4 });
     this.composer = new EffectComposer(renderer, target);
@@ -146,16 +154,78 @@ export class World {
     resize();
   }
 
+  /** 코스를 화면에 올린다. 처음 고른 코스는 이때 만든다. */
+  show(course: Course, track: Track) {
+    const look = LOOKS[course.id];
+    this.sun.color.set(look.sun.color);
+    this.sun.intensity = look.sun.power;
+    this.scene.fog = look.fog;
+    air.uSunDir.value.copy(look.sun.dir);
+    air.uHaze.value.set(look.haze?.density ?? 0, 1 / (look.haze?.thickness ?? 1), look.haze?.base ?? 0);
+    if (look.haze) {
+      air.uHazeColor.value.copy(look.haze.color);
+      air.uHazeGlow.value.copy(look.haze.glow);
+    }
+    const u = this.sky.material.uniforms;
+    u.rayleigh.value = look.sky.rayleigh;
+    u.mieCoefficient.value = look.sky.mie;
+    u.mieDirectionalG.value = look.sky.mieG;
+    u.cloudCoverage.value = look.sky.cloudCoverage;
+    u.cloudDensity.value = look.sky.cloudDensity;
+    u.sunPosition.value.copy(look.sun.dir);
+
+    let stage = this.stages.get(course.id);
+    if (!stage) this.stages.set(course.id, (stage = this.build(look, track)));
+    for (const s of this.stages.values()) s.root.visible = s === stage;
+    this.scene.environment = stage.environment;
+    stage.shadow.use();
+    this.stage = stage;
+  }
+
+  /** 바퀴가 일으키는 먼지나 눈가루. 날리지 않는 코스면 null */
+  get dust() {
+    return this.stage.land.dust;
+  }
+
+  private build(look: Look, track: Track): Stage {
+    const { renderer, scene } = this;
+    // 하늘에서 얻는 환경광
+    const envScene = new Scene();
+    const ground = new Mesh(new SphereGeometry(50, 32, 16, 0, Math.PI * 2, Math.PI * 0.51, Math.PI * 0.49), new MeshBasicMaterial({ color: look.ground, side: 2 }));
+    const u = this.sky.material.uniforms;
+    u.showSunDisc.value = 0;
+    envScene.add(this.sky, ground);
+    const pmrem = new PMREMGenerator(renderer);
+    const environment = pmrem.fromScene(envScene, 0, 0.1, 10000).texture;
+    pmrem.dispose();
+    u.showSunDisc.value = 1;
+    scene.add(this.sky);
+
+    const land = look.build(renderer, track, this.time);
+    const root = new Group();
+    root.add(land.terrain, ...land.solid);
+    // 다른 코스와 차가 함께 찍히지 않도록 따로 떼어 놓고 그림자를 굽는다
+    const alone = new Scene();
+    alone.add(root);
+    const shadow = new LandShadow(renderer, alone, look.sun.dir, look.shadow.center, look.shadow.half);
+    LandShadow.apply(root);
+    land.terrain.castShadow = false; // 지형 그림자는 구운 것으로 충분하다
+    root.add(...land.loose);
+    scene.add(root);
+    return { look, land, root, shadow, environment };
+  }
+
   /** focus: 그림자를 선명하게 그릴 중심 */
   render(focus: Vector3, blur: number, time: number) {
-    this.seaTime.value = time;
+    this.time.value = time;
     this.sky.material.uniforms.time.value = time;
     this.speedPass.uniforms.amount.value = blur;
     // 그림자 텍셀 단위로 움직여 경계가 떨리지 않게 한다
     const snap = ((SHADOW_HALF * 2) / 2048) * 16;
     this.sun.target.position.set(Math.round(focus.x / snap) * snap, Math.round(focus.y / snap) * snap, Math.round(focus.z / snap) * snap);
-    this.sun.position.copy(this.sun.target.position).addScaledVector(SUN, 200);
-    this.vegetation.update(this.camera.position.x, this.camera.position.z);
+    this.sun.position.copy(this.sun.target.position).addScaledVector(this.stage.look.sun.dir, 200);
+    this.stage.land.vegetation.update(this.camera.position.x, this.camera.position.z);
+    this.stage.land.dust?.update(this.camera);
     this.composer.render();
   }
 }

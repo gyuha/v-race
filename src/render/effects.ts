@@ -95,6 +95,14 @@ export class Effects {
     last.copy(p);
   }
 
+  /** 코스를 바꿀 때 스키드 마크를 지운다 */
+  clear() {
+    const col = this.markGeo.getAttribute('color') as BufferAttribute;
+    (col.array as Float32Array).fill(0);
+    col.needsUpdate = true;
+    this.lastMark.clear();
+  }
+
   update(dt: number, viewHeight: number, fov: number) {
     const scale = viewHeight / (2 * Math.tan((fov * Math.PI) / 360));
     this.smoke.update(dt, scale, 0.4, 2.6);

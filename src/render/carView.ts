@@ -4,6 +4,7 @@ import { CONFIG } from '../config';
 import type { Track } from '../track';
 import { buildCar } from './carModel';
 import type { CameraTarget } from './chaseCamera';
+import type { Dust } from './dust';
 import type { Effects } from './effects';
 
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -23,6 +24,8 @@ export class CarView {
   readonly model = buildCar();
   boostGlow = 0;
   private car!: Car;
+  private track!: Track;
+  private dust: Dust | null = null;
   private prev!: ReturnType<typeof snapshot>;
   private curr!: ReturnType<typeof snapshot>;
   private lastSpeed = 0;
@@ -32,10 +35,13 @@ export class CarView {
   private braking = false;
   private readonly heading = new Quaternion();
 
-  constructor(private readonly id: number, private readonly track: Track, private readonly effects: Effects) {}
+  constructor(private readonly id: number, private readonly effects: Effects) {}
 
-  attach(car: Car) {
+  /** dust: 먼지나 눈이 날리는 코스에서만 준다 */
+  attach(car: Car, track: Track, dust: Dust | null) {
     this.car = car;
+    this.track = track;
+    this.dust = dust;
     this.roll = this.pitch = this.boostGlow = 0;
     this.braking = false;
     this.jump();
@@ -76,8 +82,13 @@ export class CarView {
       const oz = -sin * side - cos * 1.31;
       wheel.set(car.x + ox, car.y + pose.grade * (ox * pose.tx + oz * pose.tz), car.z + oz);
       effects.mark(this.id * 2 + i, wheel, car.offroad ? 0 : slide);
-      if (car.offroad && car.speed > 6) effects.puff(wheel, velocity, true, Math.min(1, car.speed / 22));
-      else if (slide > 0.1) effects.puff(wheel, velocity, false, slide);
+      if (this.dust) {
+        // 노면에도 모래나 눈이 얇게 깔려 있어 빠르거나 미끄러지면 먼지가 인다
+        const fast = clamp((car.speed - 12) / 40, 0, 1);
+        const amount = car.offroad ? clamp((car.speed - 2) / 14, 0, 1) : Math.max(fast * 0.34, slide * 0.85);
+        this.dust.wheel(this.id * 2 + i, wheel, velocity, amount);
+      } else if (car.offroad && car.speed > 6) effects.puff(wheel, velocity, true, Math.min(1, car.speed / 22));
+      else if (!car.offroad && slide > 0.1) effects.puff(wheel, velocity, false, slide);
     }
     if (car.wallImpact) {
       const side = Math.sign(car.proj.d) * 1.1;
@@ -130,6 +141,7 @@ export class CarView {
   }
 }
 
-/** 이 거리보다 먼 차는 연기와 자국을 만들지 않는다 */
+/** 이 거리보다 먼 차는 연기와 자국을 만들지 않는다. 날리는 먼지와 눈은 멀리서도 보인다. */
 export const EFFECT_RANGE = 90;
+export const DUST_RANGE = 260;
 export const blurFor = (speed: number, glow: number) => 0.05 * Math.max(0, speed / CONFIG.car.maxSpeed - 0.55) + glow * 0.055;

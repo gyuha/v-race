@@ -1,14 +1,16 @@
 import { Vector3 } from 'three';
 import { CONFIG, RIVALS } from './config';
+import { COURSES } from './courses';
 import { Hud } from './hud';
 import { Keyboard } from './input';
 import { FixedStepper } from './loop';
-import { Menu } from './menu';
+import { Menu, type Setup } from './menu';
 import { Minimap } from './minimap';
-import { Race, type RaceOptions } from './race';
-import { blurFor, CarView, EFFECT_RANGE } from './render/carView';
+import { Race } from './race';
+import { blurFor, CarView, DUST_RANGE, EFFECT_RANGE } from './render/carView';
 import { ChaseCamera } from './render/chaseCamera';
 import { Effects } from './render/effects';
+import { LandShadow } from './render/landShadow';
 import { World } from './render/world';
 import { Track } from './track';
 
@@ -17,20 +19,20 @@ const SHOWCASE_S = 150;
 /** 완주 후 결과 화면이 뜨기까지의 시간 */
 const RESULT_DELAY = 2;
 
-const track = new Track();
+const tracks = new Map(COURSES.map((c) => [c, new Track(c)]));
 const stepper = new FixedStepper(1 / CONFIG.physicsHz);
 const hud = new Hud();
-const minimap = new Minimap(track);
+const minimap = new Minimap();
 const chase = new ChaseCamera();
-const world = new World(track, chase.camera, document.getElementById('view')!);
+const world = new World(chase.camera, document.getElementById('view')!);
 const effects = new Effects();
 world.scene.add(effects.group);
 
 // 0번 = 플레이어, 나머지는 상대. 레이스마다 다시 쓴다.
-const views = Array.from({ length: RIVALS.length + 1 }, (_, i) => new CarView(i, track, effects));
+const views = Array.from({ length: RIVALS.length + 1 }, (_, i) => new CarView(i, effects));
 views.forEach((v, i) => {
   if (i > 0) v.model.look(RIVALS[i - 1].paint, i % 3 !== 0);
-  world.landShadow.apply(v.model.root);
+  LandShadow.apply(v.model.root);
   world.scene.add(v.model.root);
 });
 const [playerView] = views;
@@ -39,6 +41,8 @@ let pairs: { entry: Race['player']; view: CarView }[] = [];
 
 let mode: 'menu' | 'race' | 'pause' | 'results' = 'menu';
 let race: Race;
+let setup: Setup;
+let track: Track;
 let wrongWayTime = 0;
 let now = 0;
 
@@ -53,7 +57,7 @@ const menu = new Menu({
   preview: showcase,
   start: startRace,
   resume: () => setMode('race'),
-  restart: () => startRace(race.options),
+  restart: () => startRace(setup),
   quit: () => {
     showcase(menu.options);
     setMode('menu');
@@ -67,27 +71,36 @@ function setMode(next: typeof mode) {
   menu.show(mode === 'race' ? null : mode);
 }
 
-function load(next: Race) {
-  race = next;
+function load(next: Setup, rivals: number) {
+  setup = next;
+  const old = track;
+  track = tracks.get(setup.course)!;
+  if (track !== old) {
+    world.show(setup.course, track);
+    minimap.show(track);
+    effects.clear();
+  }
+  world.dust?.clear();
+  race = new Race(track, { ...setup, rivals });
   pairs = race.entries.map((entry, i) => ({ entry, view: entry === race.player ? playerView : views[i + 1] }));
   playerView.model.look(race.options.spec.paint, race.options.spec.wing);
   for (const v of views) v.model.root.visible = false;
   for (const { entry, view } of pairs) {
-    view.attach(entry.car);
+    view.attach(entry.car, track, world.dust);
     view.model.root.visible = true;
   }
   wrongWayTime = 0;
   hud.reset();
 }
 
-function showcase(options: RaceOptions) {
-  load(new Race(track, { ...options, rivals: 0 }));
+function showcase(next: Setup) {
+  load(next, 0);
   race.player.car.placeAt(SHOWCASE_S, 1.5);
   playerView.jump();
 }
 
-function startRace(options: RaceOptions) {
-  load(new Race(track, options));
+function startRace(next: Setup) {
+  load(next, next.rivals);
   chase.snap(playerView.target(1));
   setMode('race');
 }
@@ -105,7 +118,8 @@ function step() {
   if (done.includes(player) && player.lap.laps <= race.options.laps) hud.lapDone(race, now);
 
   const { car } = player;
-  for (const { entry, view } of pairs) view.step(dt, Math.hypot(entry.car.x - car.x, entry.car.z - car.z) < EFFECT_RANGE);
+  const range = world.dust ? DUST_RANGE : EFFECT_RANGE;
+  for (const { entry, view } of pairs) view.step(dt, Math.hypot(entry.car.x - car.x, entry.car.z - car.z) < range);
   if (car.wallImpact) chase.shake(0.25 + car.wallImpact * 0.025);
   if (car.carImpact > 2) {
     const dist = (e: Race['player']) => Math.hypot(e.car.x - car.x, e.car.z - car.z);
@@ -162,8 +176,9 @@ requestAnimationFrame(frame);
 
 // 자동 주행 검증(scripts/)에서 상태를 읽기 위한 통로. 배포 빌드에는 포함되지 않는다.
 if (import.meta.env.DEV) {
-  const handle = { track, world, chase };
+  const handle = { world, chase };
   Object.defineProperties(handle, {
+    track: { get: () => track },
     race: { get: () => race },
     mode: { get: () => mode },
     car: { get: () => race.player.car },

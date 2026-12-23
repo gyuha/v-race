@@ -20,7 +20,7 @@ import type { Track } from '../track';
 import { LandShadow } from './landShadow';
 import { fbm, rng, smoothstep } from './noise';
 import { bakeImpostor, cypress, holmOak, leafTexture, shrub, umbrellaPine, type LeafKind, type PlantShape } from './plants';
-import { forest, type Land, type Surfaces } from './terrain';
+import { forest, type Land, type LandPoint, type Surfaces } from './terrain';
 
 /** 도로에서 이 거리 안의 식물만 실제 잎과 가지를 갖는다. 나머지는 항상 이미지로 그린다. */
 const NEAR_TREE = 55;
@@ -36,8 +36,8 @@ const GRASS_RANGE = 140;
 
 type Species = 'pine' | 'oak' | 'cypress' | 'maquis' | 'olive' | 'broom';
 
-interface Plant {
-  species: Species;
+export interface Plant {
+  species: string;
   x: number;
   y: number;
   z: number;
@@ -48,7 +48,7 @@ interface Plant {
 }
 
 /** 최소 간격을 지키며 심기 위한 격자 */
-class Spacing {
+export class Spacing {
   private readonly cells = new Map<string, { x: number; z: number; r: number }[]>();
 
   free(x: number, z: number, r: number) {
@@ -187,29 +187,59 @@ function fill(group: Group, geo: BufferGeometry, mat: Material, list: Plant[], t
   return mesh;
 }
 
+/** 코스의 식생: 종별 모양, 심을 자리, 도로 옆 풀 */
+export interface Flora {
+  shapes: Record<string, PlantShape[]>;
+  plants: Plant[];
+  /** 역광이 잎을 통과해 비치는 정도 */
+  glow: number;
+  grass: {
+    count: number;
+    /** 그 자리에 풀이 자랄 확률(0..1)과 마른 풀의 비율. null이면 자라지 않는다 */
+    grow(x: number, z: number, at: LandPoint, thick: number): { keep: number; dry: number; tint: readonly [number, number, number] } | null;
+  };
+}
+
+export function coastFlora(land: Land): Flora {
+  return {
+    shapes: {
+      pine: [umbrellaPine(11), umbrellaPine(23), umbrellaPine(37)],
+      oak: [holmOak(5), holmOak(17), holmOak(29)],
+      cypress: [cypress(3), cypress(8)],
+      maquis: [shrub(41, 'oak'), shrub(42, 'oak')],
+      olive: [shrub(43, 'olive'), shrub(44, 'olive')],
+      broom: [shrub(45, 'broom')],
+    },
+    plants: plan(land),
+    glow: 0.9,
+    grass: {
+      count: 190000,
+      grow(x, z, at, thick) {
+        if (at.y < 3.4) return null;
+        const cover = land.cover(x, z, at);
+        // 자갈길 가까이, 숲 바닥, 바위에는 드문드문
+        const keep = smoothstep(0.3, 0.55, thick) * (1 - cover.rock) * (1 - cover.litter * 0.72) * smoothstep(10.2, 11.4, at.road);
+        return { keep: 0.06 + keep, dry: 0.08 + cover.dry * 0.5, tint: cover.tint };
+      },
+    },
+  };
+}
+
 export interface Vegetation {
   group: Group;
   /** 카메라에서 먼 식물을 이미지로 바꾸고 먼 풀을 끈다 */
   update(x: number, z: number): void;
 }
 
-export function buildVegetation(renderer: WebGLRenderer, track: Track, land: Land, surfaces: Surfaces, wind: Wind): Vegetation {
+export function buildVegetation(renderer: WebGLRenderer, track: Track, land: Land, surfaces: Surfaces, wind: Wind, { shapes, plants, glow, grass: turf }: Flora): Vegetation {
   const group = new Group();
-  const shapes: Record<Species, PlantShape[]> = {
-    pine: [umbrellaPine(11), umbrellaPine(23), umbrellaPine(37)],
-    oak: [holmOak(5), holmOak(17), holmOak(29)],
-    cypress: [cypress(3), cypress(8)],
-    maquis: [shrub(41, 'oak'), shrub(42, 'oak')],
-    olive: [shrub(43, 'olive'), shrub(44, 'olive')],
-    broom: [shrub(45, 'broom')],
-  };
+  const kinds = new Set(Object.values(shapes).flat().map((s) => s.leaf));
   const maps = {} as Record<LeafKind, Texture>;
-  for (const k of ['pine', 'oak', 'olive', 'broom', 'grass', 'dryGrass'] as const) maps[k] = leafTexture(k);
+  for (const k of [...kinds, 'grass', 'dryGrass'] as const) maps[k] = leafTexture(k);
   const bark = barkMaterial(surfaces);
   const leafMats = {} as Record<LeafKind, Material>;
-  for (const k of ['pine', 'oak', 'olive', 'broom'] as const) leafMats[k] = leafMaterial(maps[k], wind, 0.006, 0.9);
+  for (const k of kinds) leafMats[k] = leafMaterial(maps[k], wind, 0.006, glow);
 
-  const all = plan(land);
   const patches: { x: number; z: number; range: number; full: InstancedMesh[]; image: InstancedMesh; near: boolean }[] = [];
   const color = new Color();
   const tint = (p: Plant) => {
@@ -217,14 +247,14 @@ export function buildVegetation(renderer: WebGLRenderer, track: Track, land: Lan
     const warm = ((p.seed * 3.71) % 1) * 0.22;
     return color.setRGB(v * (0.92 + warm), v, v * (0.95 - warm * 0.5));
   };
-  for (const species of Object.keys(shapes) as Species[]) {
+  for (const species of Object.keys(shapes)) {
     const variants = shapes[species];
     const isTree = variants[0].wood !== null;
     const limit = isTree ? NEAR_TREE : NEAR_SHRUB;
     variants.forEach((shape, v) => {
-      const imp = bakeImpostor(renderer, shape, maps[shape.leaf], isTree ? 3 : 2, species === 'cypress' ? 0.15 : 0.42); // 사이프러스는 잎이 빽빽하다
-      const imageMat = leafMaterial(imp.map, wind, 0, 0.6);
-      const mine = all.filter((p) => p.species === species && Math.floor(p.seed * variants.length) === v);
+      const imp = bakeImpostor(renderer, shape, maps[shape.leaf], isTree ? 3 : 2);
+      const imageMat = leafMaterial(imp.map, wind, 0, (glow * 2) / 3);
+      const mine = plants.filter((p) => p.species === species && Math.floor(p.seed * variants.length) === v);
       const chunks = new Map<string, Plant[]>();
       for (const p of mine.filter((p) => p.road < limit)) {
         const key = `${Math.floor(p.x / CHUNK)},${Math.floor(p.z / CHUNK)}`;
@@ -243,7 +273,7 @@ export function buildVegetation(renderer: WebGLRenderer, track: Track, land: Lan
       if (far.length) fill(group, imp.geometry, imageMat, far, tint);
     });
   }
-  const grass = plantGrass(track, land, maps, wind);
+  const grass = plantGrass(track, land, maps, wind, turf);
   group.add(...grass.map((g) => g.mesh));
   return {
     group,
@@ -261,7 +291,7 @@ export function buildVegetation(renderer: WebGLRenderer, track: Track, land: Lan
 }
 
 /** 도로 양옆의 풀. 색은 그 자리 지형의 색조를 따른다. */
-function plantGrass(track: Track, land: Land, maps: Record<LeafKind, Texture>, wind: Wind) {
+function plantGrass(track: Track, land: Land, maps: Record<LeafKind, Texture>, wind: Wind, turf: Flora['grass']) {
   const rand = rng(2201);
   const tuft = mergeGeometries(
     [0.3, 1.9].map((a) => {
@@ -275,27 +305,25 @@ function plantGrass(track: Track, land: Land, maps: Record<LeafKind, Texture>, w
   const chunks = new Map<string, { m: Matrix4; c: Color }[]>();
   const color = new Color();
   const n = track.samples.length;
-  for (let k = 0; k < 190000; k++) {
+  for (let k = 0; k < turf.count; k++) {
     const p = track.samples[Math.floor(rand() * n)];
     const off = 10.5 + rand() ** 1.5 * 27;
     const d = rand() < 0.5 ? -off : off;
     const x = p.x - p.tz * d + (rand() - 0.5);
     const z = p.z + p.tx * d + (rand() - 0.5);
     const at = land.at(x, z);
-    if (at.road < 10.6 || at.y < 3.4) continue;
-    const cover = land.cover(x, z, at);
+    if (at.road < 10.6) continue;
     const thick = fbm(x / 7, z / 7, 2, 71);
-    // 자갈길 가까이, 숲 바닥, 바위에는 드문드문
-    const keep = smoothstep(0.3, 0.55, thick) * (1 - cover.rock) * (1 - cover.litter * 0.72) * smoothstep(10.2, 11.4, at.road);
-    if (rand() > 0.06 + keep) continue;
+    const soil = turf.grow(x, z, at, thick);
+    if (!soil || rand() > soil.keep) continue;
     // 길어깨 바깥 경사면(트랙 메시)과 지형 중 높은 쪽 위에 심는다
     const bank = at.road < 13.8 ? p.y - 0.1 - ((at.road - 10) / 3.8) * 1.15 : -Infinity;
-    const dry = rand() < 0.08 + cover.dry * 0.5 ? 1 : 0;
+    const dry = rand() < soil.dry ? 1 : 0;
     const s = (0.5 + rand() * 0.75) * (0.6 + thick * 0.8) * smoothstep(8.5, 13, at.road);
     const h = s * (0.75 + rand() * 0.6);
     const key = `${dry},${Math.floor(x / GRASS_CHUNK)},${Math.floor(z / GRASS_CHUNK)}`;
     if (!chunks.has(key)) chunks.set(key, []);
-    color.setRGB(...cover.tint).multiplyScalar(0.72 + rand() * 0.4);
+    color.setRGB(...soil.tint).multiplyScalar(0.72 + rand() * 0.4);
     chunks.get(key)!.push({
       m: new Matrix4().compose(new Vector3(x, Math.max(at.y, bank) - 0.06, z), quat.setFromAxisAngle(UP, rand() * 6.28), new Vector3(s * 1.15, h, s * 1.15)),
       c: color.clone(),

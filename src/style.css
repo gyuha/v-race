@@ -149,6 +149,7 @@ body[data-screen='results'] #hud {
   right: 32px;
   font-size: 30px;
   font-weight: 600;
+  text-shadow: 0 0 4px rgb(8 14 22 / 0.9), 0 0 18px rgb(8 14 22 / 0.7); /* 해가 있는 밝은 하늘 위에서도 읽히게 */
 }
 #place b {
   font-size: 76px;
@@ -361,7 +362,7 @@ fieldset input:focus-visible + span,
   background: #f2f4f5;
 }
 
-@media (max-height: 720px) {
+@media (max-height: 880px) {
   #menu {
     padding-block: 14px;
     gap: 10px;
@@ -374,5 +375,10 @@ fieldset input:focus-visible + span,
   }
   #menu .primary {
     padding: 10px;
+  }
+}
+@media (max-height: 700px) {
+  #menu h1 {
+    display: none;
   }
 }

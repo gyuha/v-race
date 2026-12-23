@@ -1,5 +1,6 @@
 import { CARS, CONFIG, DIFFICULTIES } from './config';
 import { formatTime } from './hud';
+import { COURSES, type Course } from './courses';
 import type { Race, RaceOptions } from './race';
 
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -7,12 +8,17 @@ const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as
 const RIVAL_CHOICES = [0, 1, 3, 5, 7];
 const LAP_CHOICES = [1, 3, 5];
 
+/** 메뉴에서 고른 것 */
+export interface Setup extends RaceOptions {
+  course: Course;
+}
+
 type Screen = 'menu' | 'pause' | 'results' | null;
 
 export interface MenuActions {
-  /** 메뉴에서 차를 바꿔 보는 중 */
-  preview(options: RaceOptions): void;
-  start(options: RaceOptions): void;
+  /** 메뉴에서 코스와 차를 바꿔 보는 중 */
+  preview(setup: Setup): void;
+  start(setup: Setup): void;
   resume(): void;
   restart(): void;
   quit(): void;
@@ -52,6 +58,7 @@ export class Menu {
 
   constructor(actions: MenuActions) {
     const bars = stats();
+    el('pick-course').insertAdjacentHTML('beforeend', radios('course', COURSES.map((c) => ({ label: c.name })), 0));
     el('pick-car').insertAdjacentHTML(
       'beforeend',
       radios('car', CARS.map((c, i) => ({ label: c.name, html: `<strong>${c.name}</strong><em>${c.trait}</em>${bars[i]}` })), 0),
@@ -90,10 +97,11 @@ export class Menu {
     });
   }
 
-  get options(): RaceOptions {
+  get options(): Setup {
     const data = new FormData(this.form);
     const pick = (name: string) => Number(data.get(name) ?? 0);
     return {
+      course: COURSES[pick('course')],
       spec: CARS[pick('car')],
       rivals: RIVAL_CHOICES[pick('rivals')],
       difficulty: DIFFICULTIES[pick('difficulty')],

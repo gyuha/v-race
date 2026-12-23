@@ -54,7 +54,7 @@ export function asphaltNormal() {
 }
 
 /** 노면: 가로 = 도로 폭, 세로 = tile m. 차선, 타이어 자국, 이음새, 균열 포함 */
-export function roadColor(width: number, tile: number) {
+export function roadColor(width: number, tile: number, center: string) {
   const w = 1024;
   const h = 4096;
   const c = document.createElement('canvas');
@@ -105,8 +105,8 @@ export function roadColor(width: number, tile: number) {
   }
 
   // 차선: 닳은 느낌을 위해 점 단위로 지운다
-  const paint = (x: number, y: number, pw: number, ph: number) => {
-    g.fillStyle = 'rgba(226,224,214,0.93)';
+  const paint = (x: number, y: number, pw: number, ph: number, color = 'rgba(226,224,214,0.93)') => {
+    g.fillStyle = color;
     g.fillRect(x, y, pw, ph);
     g.fillStyle = 'rgba(84,84,84,0.55)';
     const chips = (pw * ph) / 130;
@@ -115,7 +115,7 @@ export function roadColor(width: number, tile: number) {
   const line = 0.16 * px;
   paint(0.42 * px, 0, line, h);
   paint(w - 0.42 * px - line, 0, line, h);
-  for (let m = 0; m < tile; m += 8) paint(w / 2 - line / 2, (m + 2) * py, line, 3 * py);
+  for (let m = 0; m < tile; m += 8) paint(w / 2 - line / 2, (m + 2) * py, line, 3 * py, center);
   return finish(new CanvasTexture(c), true);
 }
 
@@ -129,6 +129,18 @@ export function grimeColor(base: RGB, spread: number) {
     const n = fbm(u * 6, v * 6, 5, 71, 6);
     const l = 1 + (n - 0.5) * spread;
     return [base[0] * l, base[1] * l, base[2] * l];
+  });
+}
+
+/** 거푸집 이음매와 물 흘러내린 자국이 있는 콘크리트 (한 변 = 6 m) */
+export function concreteColor() {
+  return pixels(512, true, (u, v) => {
+    const seam = (t: number, n: number) => Math.min(1, (Math.abs(((t * n + 0.5) % 1) - 0.5) / n) * 170);
+    const joint = 0.72 + 0.28 * Math.min(seam(u, 3), seam(v, 2));
+    const plate = 1 + (((Math.floor(u * 3) * 5 + Math.floor(v * 2) * 3) % 4) - 1.5) * 0.025;
+    const stain = fbm(u * 3, v * 34, 3, 73, 34) - 0.5; // 진행 방향으로는 촘촘하고 높이로는 길다
+    const l = joint * plate * (1 + stain * 0.42 + (fbm(u * 24, v * 24, 3, 74, 24) - 0.5) * 0.2);
+    return [172 * l, 171 * l, 166 * l];
   });
 }
 

@@ -18,9 +18,9 @@ import {
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Track } from '../track';
 import { fbm, rng } from './noise';
-import { landMaterial, type Land, type Surfaces } from './terrain';
+import type { Land, LandPoint } from './terrain';
 
-function instances(geo: BufferGeometry, mat: Material, count: number, place: (o: Object3D, i: number) => Color | void, shadow = true) {
+export function instances(geo: BufferGeometry, mat: Material, count: number, place: (o: Object3D, i: number) => Color | void, shadow = true) {
   const mesh = new InstancedMesh(geo, mat, count);
   const o = new Object3D();
   for (let i = 0; i < count; i++) {
@@ -37,11 +37,13 @@ function instances(geo: BufferGeometry, mat: Material, count: number, place: (o:
   return mesh;
 }
 
-/** 바위: 각지게 깎은 덩어리 몇 가지를 해안과 비탈에 무리 지어 놓는다 */
-function buildRocks(land: Land, surfaces: Surfaces) {
+/**
+ * 바위: 각지게 깎은 덩어리 몇 가지를 무리 지어 놓는다.
+ * area = [x, 폭, z, 폭], sizeAt = 그 자리에 놓을 바위 크기 (0이면 놓지 않는다)
+ */
+export function buildRocks(land: Land, mat: Material, area: [number, number, number, number], sizeAt: (x: number, z: number, at: LandPoint, rand: () => number) => number) {
   const rand = rng(301);
   const group = new Group();
-  const mat = landMaterial(surfaces, false);
   const v = new Vector3();
   for (let kind = 0; kind < 3; kind++) {
     const geo = mergeVertices(new IcosahedronGeometry(1, 7).deleteAttribute('uv').deleteAttribute('normal'));
@@ -61,14 +63,11 @@ function buildRocks(land: Land, surfaces: Surfaces) {
     geo.computeVertexNormals();
     const spots: { x: number; y: number; z: number; s: number }[] = [];
     for (let k = 0; k < 9000 && spots.length < 260; k++) {
-      const x = -420 + rand() * 900;
-      const z = -330 + rand() * 460;
+      const x = area[0] + rand() * area[1];
+      const z = area[2] + rand() * area[3];
       const at = land.at(x, z);
-      const shore = at.y > -2.5 && at.y < 2.5;
-      const outcrop = fbm(x / 30, z / 30, 3, 65) > 0.6 && at.slope > 0.2;
-      if (!shore && !(outcrop && rand() < 0.5) && rand() > 0.012) continue;
-      if (at.road < 17) continue;
-      const s = shore ? 0.6 + rand() ** 3 * 4.6 : 0.35 + rand() ** 2 * 2;
+      const s = sizeAt(x, z, at, rand);
+      if (!s) continue;
       spots.push({ x, y: at.y - s * 0.18, z, s });
       // 큰 바위 둘레에 부스러기
       for (let c = 0; c < (s > 1.4 ? 4 : 0); c++) {
@@ -213,8 +212,8 @@ function buildGantry(track: Track) {
   return group;
 }
 
-export function buildScenery(track: Track, land: Land, surfaces: Surfaces) {
+export function buildScenery(track: Track) {
   const group = new Group();
-  group.add(buildRocks(land, surfaces), buildChevrons(track), buildGantry(track));
+  group.add(buildChevrons(track), buildGantry(track));
   return group;
 }
