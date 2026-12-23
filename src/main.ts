@@ -4,6 +4,7 @@ import { Hud } from './hud';
 import { Keyboard } from './input';
 import { FixedStepper } from './loop';
 import { Menu } from './menu';
+import { Minimap } from './minimap';
 import { Race, type RaceOptions } from './race';
 import { blurFor, CarView, EFFECT_RANGE } from './render/carView';
 import { ChaseCamera } from './render/chaseCamera';
@@ -19,6 +20,7 @@ const RESULT_DELAY = 2;
 const track = new Track();
 const stepper = new FixedStepper(1 / CONFIG.physicsHz);
 const hud = new Hud();
+const minimap = new Minimap(track);
 const chase = new ChaseCamera();
 const world = new World(track, chase.camera, document.getElementById('view')!);
 const effects = new Effects();
@@ -138,7 +140,10 @@ function frame(t: number) {
   if (mode === 'menu') chase.showcase(v, now);
   else if (!paused) chase.update(v, dt);
 
-  if (running) hud.update(race, track.checkpoints.length, wrongWayTime > 0.5, now);
+  if (running) {
+    hud.update(race, track.checkpoints.length, wrongWayTime > 0.5, now);
+    minimap.update(race);
+  }
   const { finish } = race.player;
   if (mode === 'race' && finish !== null && race.time > finish + RESULT_DELAY) setMode('results');
   if (mode === 'results' && t > resultsAt) {

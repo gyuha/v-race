@@ -88,6 +88,36 @@ body {
 #gauge[data-state='boost'] #fill {
   background: #58c4ff;
 }
+#map {
+  position: absolute;
+  left: 20px;
+  bottom: 20px;
+  width: 280px;
+  fill: none;
+  stroke-linejoin: round;
+}
+#map .edge {
+  stroke: rgb(10 14 18 / 0.62);
+  stroke-width: 22;
+}
+#map .road {
+  stroke: #aab4bd;
+  stroke-width: 8;
+}
+#map .start {
+  stroke: #fff;
+  stroke-width: 5;
+}
+#map circle {
+  stroke: #fff;
+  stroke-width: 2;
+}
+#map .me {
+  fill: #fff;
+  stroke: #14181d;
+  stroke-width: 4;
+  paint-order: stroke;
+}
 #notice {
   position: absolute;
   top: 17%;
