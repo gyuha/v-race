@@ -209,18 +209,21 @@ export const desert: Look = {
   fog: new FogExp2(new Color(0.6, 0.45, 0.32), 0.0004),
   haze: { density: 0.00075, thickness: 95, base: 10, color: new Color(0.56, 0.42, 0.31), glow: new Color(1.35, 0.92, 0.55) },
   shadow: { center: new Vector3(15, 10, 250), half: 600 },
-  build(renderer, track, time) {
+  *build(renderer, track, time) {
     const surfaces: Surfaces = {
       rock: bakeSurface(renderer, 'sandstone', 8),
       grass: bakeSurface(renderer, 'sand', 4),
       litter: bakeSurface(renderer, 'hardpan', 6),
       gravel: bakeSurface(renderer, 'redGravel', 7),
     };
+    yield 0.08;
     const land = new DesertLand(track);
+    yield 0.35;
     const flow = { tWisp: { value: bakeWisps(renderer) }, uTime: time };
     const soil = earthMaterial('desert', surfaces, true, GROUND, STRATA + SAND_FLOW_GLSL, flow);
     const stone = earthMaterial('desert stone', surfaces, false, GROUND, STRATA);
     const vegetation = buildVegetation(renderer, track, land, surfaces, time, flora(land, NEAR_MESAS));
+    yield 0.6;
     const ground = (x: number, z: number) => land.at(x, z).y;
     const mesas = [...NEAR_MESAS, ...farMesas()].map((m) => buildMesa(m, stone, ground));
     const rocks = buildRocks(land, stone, [-560, 1160, -260, 1000], (x, z, at, rand) => {
@@ -239,15 +242,17 @@ export const desert: Look = {
       devils: { color: new Color(0.68, 0.42, 0.26), at: [new Vector2(-215, 105), new Vector2(210, -95), new Vector2(230, 200)] },
       motes: { count: 420, color: new Color(1.0, 0.78, 0.52), size: 1, fall: 0, alpha: 0.22 },
     });
+    const road = buildRoad(track, surfaces, {
+      center: 'rgba(222,170,58,0.93)',
+      dirt: [0.4, 0.25, 0.14],
+      rail: { color: [186, 160, 134], metalness: 0.55, roughness: 0.6 },
+      dress: coverAsphalt('sand', surfaces.grass.color, flow, SANDY),
+    });
+    yield 0.8;
     return {
       terrain: buildTerrain(land, soil),
       solid: [
-        buildRoad(track, surfaces, {
-          center: 'rgba(222,170,58,0.93)',
-          dirt: [0.4, 0.25, 0.14],
-          rail: { color: [186, 160, 134], metalness: 0.55, roughness: 0.6 },
-          dress: coverAsphalt('sand', surfaces.grass.color, flow, SANDY),
-        }),
+        road,
         ...mesas,
         buildArch(track, track.project(-20, 360).s, stone),
         rocks,

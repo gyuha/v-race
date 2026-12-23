@@ -64,7 +64,8 @@ export interface Look {
   /** 낮게 깔린 먼지. 두께(m) 위로 갈수록 옅어진다 */
   haze?: { density: number; thickness: number; base: number; color: Color; glow: Color };
   shadow: { center: Vector3; half: number };
-  build(renderer: WebGLRenderer, track: Track, time: { value: number }): Landscape;
+  /** 오래 걸리므로 단계마다 진행률(0..1)을 내놓고 쉰다 */
+  build(renderer: WebGLRenderer, track: Track, time: { value: number }): Generator<number, Landscape>;
 }
 
 export interface Landscape {
@@ -154,8 +155,8 @@ export class World {
     resize();
   }
 
-  /** 코스를 화면에 올린다. 처음 고른 코스는 이때 만든다. */
-  show(course: Course, track: Track) {
+  /** 코스를 화면에 올린다. 처음 고른 코스는 이때 만들며, 단계마다 progress를 기다린다. */
+  async show(course: Course, track: Track, progress: (done: number) => Promise<void>) {
     const look = LOOKS[course.id];
     this.sun.color.set(look.sun.color);
     this.sun.intensity = look.sun.power;
@@ -175,7 +176,12 @@ export class World {
     u.sunPosition.value.copy(look.sun.dir);
 
     let stage = this.stages.get(course.id);
-    if (!stage) this.stages.set(course.id, (stage = this.build(look, track)));
+    if (!stage) {
+      const job = this.build(look, track);
+      let step = job.next();
+      for (; !step.done; step = job.next()) await progress(step.value);
+      this.stages.set(course.id, (stage = step.value));
+    }
     for (const s of this.stages.values()) s.root.visible = s === stage;
     this.scene.environment = stage.environment;
     stage.shadow.use();
@@ -187,8 +193,9 @@ export class World {
     return this.stage.land.dust;
   }
 
-  private build(look: Look, track: Track): Stage {
+  private *build(look: Look, track: Track): Generator<number, Stage> {
     const { renderer, scene } = this;
+    yield 0;
     // 하늘에서 얻는 환경광
     const envScene = new Scene();
     const ground = new Mesh(new SphereGeometry(50, 32, 16, 0, Math.PI * 2, Math.PI * 0.51, Math.PI * 0.49), new MeshBasicMaterial({ color: look.ground, side: 2 }));
@@ -201,7 +208,8 @@ export class World {
     u.showSunDisc.value = 1;
     scene.add(this.sky);
 
-    const land = look.build(renderer, track, this.time);
+    const land = yield* look.build(renderer, track, this.time);
+    yield 0.88;
     const root = new Group();
     root.add(land.terrain, ...land.solid);
     // 다른 코스와 차가 함께 찍히지 않도록 따로 떼어 놓고 그림자를 굽는다

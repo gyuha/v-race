@@ -7,7 +7,7 @@
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
-  <body data-screen="menu">
+  <body data-loading="first">
     <div id="view"></div>
     <div id="hud">
       <dl class="times">
@@ -59,6 +59,21 @@
       <button type="button" data-act="restart" class="primary">다시 달리기</button>
       <button type="button" data-act="quit">메뉴로</button>
     </section>
+
+    <!-- 스크립트를 받는 동안에도 보여야 하므로 처음부터 떠 있다 -->
+    <div id="loading">
+      <p id="loading-name">V-RACE</p>
+      <p id="loading-text" role="status">불러오는 중</p>
+      <div class="bar"><div id="loading-fill"></div></div>
+    </div>
+    <script>
+      for (const type of ['error', 'unhandledrejection'])
+        addEventListener(type, () => {
+          if (document.body.dataset.loading === undefined) return;
+          document.getElementById('loading-text').textContent = '불러오지 못했습니다. 새로고침해 주세요.';
+          document.querySelector('.bar').hidden = true;
+        }, true);
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

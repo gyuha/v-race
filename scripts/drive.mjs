@@ -15,15 +15,16 @@ page.on('console', (m) => ['error', 'warning'].includes(m.type()) && problems.pu
 page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
 const loadStart = Date.now();
 await page.goto(url);
-await page.waitForFunction(() => window.__race, null, { timeout: 60000 });
+await page.waitForFunction(() => window.__race && !document.body.dataset.loading, null, { timeout: 60000 });
 console.log('로딩(ms):', Date.now() - loadStart);
 await page.waitForTimeout(800);
 
 /** 메뉴에서 라디오를 골라 출발한다 (번호는 메뉴의 순서) */
 async function startRace({ course = Number(process.env.COURSE ?? 0), car = 0, rivals = 0, difficulty = 1, laps = 0 } = {}) {
-  await page.evaluate((o) => {
-    for (const [name, i] of Object.entries(o)) document.querySelector(`input[name=${name}][value="${i}"]`).click();
-  }, { course, car, rivals, difficulty, laps });
+  for (const [name, i] of Object.entries({ course, car, rivals, difficulty, laps })) {
+    await page.evaluate(([name, i]) => document.querySelector(`input[name=${name}][value="${i}"]`).click(), [name, i]);
+    await page.waitForFunction(() => !document.body.dataset.loading && window.__race.mode === 'menu'); // 코스를 바꾸면 로딩이 끝나기를 기다린다
+  }
   await page.keyboard.press('Enter');
   await page.waitForFunction(() => window.__race.mode === 'race' && window.__race.race.started);
 }

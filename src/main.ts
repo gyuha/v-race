@@ -1,8 +1,9 @@
 import { Vector3 } from 'three';
 import { CONFIG, RIVALS } from './config';
-import { COURSES } from './courses';
+import { COURSES, type Course } from './courses';
 import { Hud } from './hud';
 import { Keyboard } from './input';
+import { loading, nextPaint } from './loading';
 import { FixedStepper } from './loop';
 import { Menu, type Setup } from './menu';
 import { Minimap } from './minimap';
@@ -39,7 +40,7 @@ const [playerView] = views;
 /** 이번 레이스의 [참가자, 화면] 짝 */
 let pairs: { entry: Race['player']; view: CarView }[] = [];
 
-let mode: 'menu' | 'race' | 'pause' | 'results' = 'menu';
+let mode: 'loading' | 'menu' | 'race' | 'pause' | 'results' = 'loading';
 let race: Race;
 let setup: Setup;
 let track: Track;
@@ -54,7 +55,7 @@ const keyboard = new Keyboard(() => {
 });
 
 const menu = new Menu({
-  preview: showcase,
+  preview,
   start: startRace,
   resume: () => setMode('race'),
   restart: () => startRace(setup),
@@ -64,7 +65,7 @@ const menu = new Menu({
   },
 });
 
-function setMode(next: typeof mode) {
+function setMode(next: Exclude<typeof mode, 'loading'>) {
   mode = next;
   keyboard.enabled = mode === 'race';
   keyboard.clear();
@@ -73,13 +74,6 @@ function setMode(next: typeof mode) {
 
 function load(next: Setup, rivals: number) {
   setup = next;
-  const old = track;
-  track = tracks.get(setup.course)!;
-  if (track !== old) {
-    world.show(setup.course, track);
-    minimap.show(track);
-    effects.clear();
-  }
   world.dust?.clear();
   race = new Race(track, { ...setup, rivals });
   pairs = race.entries.map((entry, i) => ({ entry, view: entry === race.player ? playerView : views[i + 1] }));
@@ -91,6 +85,31 @@ function load(next: Setup, rivals: number) {
   }
   wrongWayTime = 0;
   hud.reset();
+}
+
+/** 코스를 바꾼다. 처음 고른 코스는 만드는 동안 로딩 화면을 띄운다. */
+async function enter(course: Course) {
+  mode = 'loading';
+  track = tracks.get(course)!;
+  await world.show(course, track, (done) => loading.show(course.name, done));
+  minimap.show(track);
+  effects.clear();
+}
+
+/** 메뉴에서 고른 코스와 차를 보여 준다 */
+async function preview(next: Setup) {
+  const change = tracks.get(next.course) !== track;
+  if (change) await enter(next.course);
+  showcase(next);
+  if (!change) return;
+  mode = 'menu';
+  if (loading.active) {
+    // 셰이더를 준비하는 첫 프레임까지 그린 뒤에 걷는다
+    await loading.show(next.course.name, 1);
+    await nextPaint();
+    loading.hide();
+    setMode('menu');
+  }
 }
 
 function showcase(next: Setup) {
@@ -141,6 +160,10 @@ let resultsAt = 0;
 function frame(t: number) {
   const dt = Math.min(0.1, Math.max(0, (t - last) / 1000));
   last = t;
+  if (mode === 'loading') {
+    requestAnimationFrame(frame);
+    return;
+  }
   const paused = mode === 'pause';
   if (!paused) now += dt;
   const running = mode === 'race' || mode === 'results';
@@ -170,8 +193,7 @@ function frame(t: number) {
   world.render(focus, mode === 'menu' ? 0 : blurFor(v.speed, playerView.boostGlow), now);
   requestAnimationFrame(frame);
 }
-showcase(menu.options);
-setMode('menu');
+void preview(menu.options);
 requestAnimationFrame(frame);
 
 // 자동 주행 검증(scripts/)에서 상태를 읽기 위한 통로. 배포 빌드에는 포함되지 않는다.

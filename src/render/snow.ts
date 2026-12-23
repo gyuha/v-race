@@ -292,14 +292,16 @@ export const snow: Look = {
   fog: new FogExp2(new Color(0.6, 0.7, 0.84), 0.0003),
   haze: { density: 0.00034, thickness: 190, base: 10, color: new Color(0.56, 0.67, 0.83), glow: new Color(1.15, 1.08, 1.0) },
   shadow: { center: new Vector3(0, 60, -170), half: 1000 },
-  build(renderer, track, time) {
+  *build(renderer, track, time) {
     const surfaces: Surfaces = {
       rock: bakeSurface(renderer, 'rock', 9),
       grass: bakeSurface(renderer, 'snow', 4),
       litter: bakeSurface(renderer, 'ice', 2),
       gravel: bakeSurface(renderer, 'packedSnow', 6),
     };
+    yield 0.08;
     const land = new SnowLand(track);
+    yield 0.35;
     const flow = { tWisp: { value: bakeWisps(renderer) }, uTime: time };
     const soil = earthMaterial('snow', surfaces, true, GROUND, SAND_FLOW_GLSL, flow);
     const stone = earthMaterial('snow stone', surfaces, false, GROUND);
@@ -309,10 +311,12 @@ export const snow: Look = {
     const to = track.project(130, -289).index;
     const inShed = (i: number, margin: number) => i > from - margin && i < to + margin;
     const shed = (x: number, z: number) => {
+      if (x < 80 || x > 290 || z < -345 || z > -215) return false; // 트랙 투영은 느리므로 먼 곳은 바로 거른다
       const q = track.project(x, z);
       return inShed(q.index, 4) && Math.abs(q.d) < 30 && q.d > -13;
     };
     const vegetation = buildVegetation(renderer, track, land, surfaces, time, flora(land, shed));
+    yield 0.6;
 
     // 제설차가 밀어 놓은 눈더미. 높이가 들쭉날쭉하다
     const W = track.wallOffset;
@@ -338,15 +342,17 @@ export const snow: Look = {
       ambient: new Color(0.52, 0.6, 0.74),
       motes: { count: 1500, color: new Color(0.95, 0.97, 1.0), size: 1.9, fall: 1.5, alpha: 0.6 },
     });
+    const road = buildRoad(track, surfaces, {
+      center: 'rgba(214,160,40,0.93)',
+      dirt: [0.52, 0.53, 0.55],
+      rail: { color: [186, 191, 196], metalness: 0.8, roughness: 0.45 },
+      dress: coverAsphalt('snow', surfaces.grass.color, flow, SNOWY),
+    });
+    yield 0.8;
     return {
       terrain: buildTerrain(land, soil),
       solid: [
-        buildRoad(track, surfaces, {
-          center: 'rgba(214,160,40,0.93)',
-          dirt: [0.52, 0.53, 0.55],
-          rail: { color: [186, 191, 196], metalness: 0.8, roughness: 0.45 },
-          dress: coverAsphalt('snow', surfaces.grass.color, flow, SNOWY),
-        }),
+        road,
         ...banks,
         buildGallery(track, soil, from, to),
         buildPoles(track),

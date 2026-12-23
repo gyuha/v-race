@@ -14,15 +14,18 @@ export const coast: Look = {
   ground: new Color(0.16, 0.15, 0.12),
   fog: new FogExp2(new Color(0.5, 0.6, 0.72), 0.00042),
   shadow: { center: new Vector3(30, 0, -170), half: 560 },
-  build(renderer, track, time) {
+  *build(renderer, track, time) {
     const surfaces = {
       rock: bakeSurface(renderer, 'rock', 9),
       grass: bakeSurface(renderer, 'grass', 5),
       litter: bakeSurface(renderer, 'litter', 5),
       gravel: bakeSurface(renderer, 'gravel', 7),
     };
+    yield 0.08;
     const land = new CoastLand(track);
+    yield 0.35;
     const vegetation = buildVegetation(renderer, track, land, surfaces, time, coastFlora(land));
+    yield 0.6;
     const rocks = buildRocks(land, landMaterial(surfaces, false), [-420, 900, -330, 460], (x, z, at, rand) => {
       const shore = at.y > -2.5 && at.y < 2.5;
       const outcrop = fbm(x / 30, z / 30, 3, 65) > 0.6 && at.slope > 0.2;
@@ -30,14 +33,16 @@ export const coast: Look = {
       if (at.road < 17) return 0;
       return shore ? 0.6 + rand() ** 3 * 4.6 : 0.35 + rand() ** 2 * 2;
     });
+    const road = buildRoad(track, surfaces, {
+      center: 'rgba(226,224,214,0.93)',
+      dirt: [0.24, 0.2, 0.15],
+      rail: { color: [196, 199, 200], metalness: 0.85, roughness: 0.42 },
+    });
+    yield 0.8;
     return {
       terrain: buildTerrain(land, landMaterial(surfaces, true)),
       solid: [
-        buildRoad(track, surfaces, {
-          center: 'rgba(226,224,214,0.93)',
-          dirt: [0.24, 0.2, 0.15],
-          rail: { color: [196, 199, 200], metalness: 0.85, roughness: 0.42 },
-        }),
+        road,
         rocks,
         buildScenery(track),
         vegetation.group,
