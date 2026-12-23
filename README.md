@@ -1,1 +1,38 @@
 # v-race
+
+Three.js + TypeScript + Vite로 만든 해안도로 아케이드 드리프트 레이싱. 지형, 차량, 텍스처는 모두 코드로 생성한다.
+
+[Task](https://taskfile.dev)로 실행한다. 의존성은 필요할 때 자동으로 설치된다.
+
+```bash
+task dev         # 개발 서버 http://localhost:5188 (포트 변경: PORT=3000 task dev)
+task test        # 트랙·물리·랩 판정 테스트
+task build       # 타입 검사 + 배포 빌드
+task preview     # 배포 빌드를 만들어 실행
+```
+
+Task가 없으면 `npm install` 후 `npm run dev`, `npm test`, `npm run build`를 쓴다.
+
+| 키 | 동작 |
+|---|---|
+| WASD / 방향키 | 가속, 브레이크·후진, 조향 |
+| Space (조향과 함께) | 드리프트. 유지하면 부스트 게이지 충전 |
+| Shift | 부스트 |
+| R | 마지막 체크포인트로 복귀 |
+| Esc | 일시정지 (계속, 다시, 메뉴로) |
+
+메뉴에서 차량 3종, 상대 수(0~7대), 난이도, 랩 수를 고른다. 방향키와 Enter 또는 마우스로 조작한다.
+
+주행 값(최고속도, 가속, 접지력, 조향, 드리프트, 부스트, 카메라)과 차량별 성능, 상대 난이도는 모두 `src/config.ts`에 있다.
+
+## 브라우저 검증
+
+`task dev`를 켠 상태에서 실제 Chrome을 키보드 입력만으로 조작한다. 결과 화면은 `artifacts/`에 저장된다.
+
+```bash
+task drive -- menu      # 키보드로 메뉴, 일시정지, 재시작
+task drive -- race      # 상대 7대와 1랩, 순위, 결과 화면 (LEVEL=0..2 난이도)
+task drive              # 혼자 한 바퀴 완주, FPS, 콘솔 에러
+task drive -- reverse   # 역주행 한 바퀴 → 랩 불인정
+task drive -- edge      # 벽 충돌, R 복귀
+```

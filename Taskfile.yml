@@ -1,0 +1,43 @@
+version: '3'
+
+vars:
+  PORT: '{{.PORT | default "5188"}}'
+
+tasks:
+  default:
+    desc: 작업 목록 보기
+    silent: true
+    cmd: task --list
+
+  install:
+    desc: 의존성 설치 (package-lock.json이 바뀌었을 때만)
+    sources: [package.json, package-lock.json]
+    generates: [node_modules/.package-lock.json]
+    cmd: npm ci
+
+  dev:
+    desc: 개발 서버 실행 (포트 변경 시 PORT=3000)
+    deps: [install]
+    cmd: npm run dev -- --port {{.PORT}} --strictPort --open
+
+  test:
+    desc: 트랙·물리·랩 판정 테스트
+    deps: [install]
+    cmd: npm test
+
+  build:
+    desc: 타입 검사 + 배포 빌드
+    deps: [install]
+    cmd: npm run build
+
+  preview:
+    desc: 배포 빌드를 만들어 실행
+    deps: [build]
+    cmd: npm run preview -- --port {{.PORT}} --strictPort --open
+
+  drive:
+    desc: 'Chrome 자동 주행 검증. dev 실행 중에 사용 (예: task drive -- reverse)'
+    deps: [install]
+    env:
+      URL: http://localhost:{{.PORT}}/
+    cmd: node scripts/drive.mjs {{.CLI_ARGS | default "lap"}}
