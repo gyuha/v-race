@@ -19,7 +19,7 @@ import {
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { readFloat } from './bake';
-import { rng } from './noise';
+import { rng, valueNoise } from './noise';
 
 /* 나무와 관목의 모양: 잎 텍스처, 가지 구조, 원거리용 이미지 */
 
@@ -61,7 +61,10 @@ function cutoutTexture(img: Pixels): DataTexture {
         }
     mipmaps.push({ data: d, width: w, height: h });
   }
+  const rand = rng(7);
   for (const m of mipmaps.slice(1)) {
+    // 평균 낸 알파는 매끈한 덩어리가 된다. 픽셀마다 흔들어 멀리서도 가장자리가 잎 단위로 부서지게 한다.
+    for (let i = 3; i < m.data.length; i += 4) m.data[i] *= 0.65 + rand() * 0.35;
     let lo = 0.5;
     let hi = 6;
     for (let k = 0; k < 9; k++) {
@@ -131,22 +134,23 @@ export function leafTexture(kind: LeafKind): DataTexture {
       }
     }
   } else {
-    // 가운데에서 뻗은 잔가지 여러 개에 잎을 단다. 뒤쪽 가지일수록 어둡게.
-    const twigs = 34;
+    // 카드 전체에 흩어진 잔가지에 잎을 단다 (한 점에서 뻗으면 카드가 큰 단풍잎처럼 보인다). 뒤쪽 가지일수록 어둡게.
+    const twigs = 54;
     for (let k = 0; k < twigs; k++) {
       const depth = 0.5 + (0.62 * k) / twigs;
       const a = k * 2.399 + rand() * 0.5;
-      const reach = S * (0.16 + rand() * 0.27);
+      const from = S * 0.31 * Math.sqrt(rand());
+      const reach = S * (0.09 + rand() * 0.09);
       const bend = (rand() - 0.5) * 1.8;
-      for (let t = 0.12; t <= 1; t += kind === 'pine' ? 0.075 : 0.085) {
+      for (let t = 0.12; t <= 1; t += kind === 'pine' ? 0.16 : 0.19) {
         const dir = a + bend * t;
-        const x = S / 2 + Math.cos(dir) * reach * t;
-        const y = S / 2 + Math.sin(dir) * reach * t;
+        const x = S / 2 + Math.cos(a) * from + Math.cos(dir) * reach * t;
+        const y = S / 2 + Math.sin(a) * from + Math.sin(dir) * reach * t;
         g.strokeStyle = `rgb(${66 * depth | 0},${50 * depth | 0},${36 * depth | 0})`;
         g.lineWidth = 3 * (1.2 - t);
         g.beginPath();
         g.moveTo(x, y);
-        g.lineTo(x - Math.cos(dir) * reach * 0.09, y - Math.sin(dir) * reach * 0.09);
+        g.lineTo(x - Math.cos(dir) * reach * 0.19, y - Math.sin(dir) * reach * 0.19);
         g.stroke();
         const n = kind === 'pine' ? 15 : kind === 'broom' ? 7 : 6;
         for (let j = 0; j < n; j++) {
@@ -361,7 +365,7 @@ export interface Impostor {
 }
 
 /** 나무를 옆에서 그린 그림을 교차한 판에 붙인다. 도로에서 먼 나무에만 쓴다. */
-export function bakeImpostor(renderer: WebGLRenderer, shape: PlantShape, leafMap: Texture, planes: number): Impostor {
+export function bakeImpostor(renderer: WebGLRenderer, shape: PlantShape, leafMap: Texture, planes: number, gaps: number): Impostor {
   shape.leaves.computeBoundingBox();
   const box = shape.leaves.boundingBox!;
   const half = Math.max(-box.min.x, box.max.x, -box.min.z, box.max.z) * 0.98;
@@ -389,6 +393,13 @@ export function bakeImpostor(renderer: WebGLRenderer, shape: PlantShape, leafMap
   const px = readFloat(renderer, w, h, () => renderer.render(scene, cam));
   const bytes = new Uint8Array(px.length);
   for (let i = 0; i < px.length; i++) bytes[i] = 255 * (i % 4 === 3 ? px[i] : Math.max(0, px[i]) ** (1 / 2.2));
+  // 축소하면 잎 사이 틈이 메워져 속이 찬 덩어리가 되고, 실제 모델과 바뀔 때 눈에 띈다.
+  // 잎에만(가지는 붉은 기가 더 많다) 몇 픽셀 크기의 틈을 뚫어 둔다 (gaps 0..1).
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      if (bytes[i] <= bytes[i + 1] && valueNoise(x / 4, y / 4, 11) < gaps) bytes[i + 3] = 0;
+    }
 
   const cards: BufferGeometry[] = [];
   for (let k = 0; k < planes; k++) {

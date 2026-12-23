@@ -222,7 +222,7 @@ export function buildVegetation(renderer: WebGLRenderer, track: Track, land: Lan
     const isTree = variants[0].wood !== null;
     const limit = isTree ? NEAR_TREE : NEAR_SHRUB;
     variants.forEach((shape, v) => {
-      const imp = bakeImpostor(renderer, shape, maps[shape.leaf], isTree ? 3 : 2);
+      const imp = bakeImpostor(renderer, shape, maps[shape.leaf], isTree ? 3 : 2, species === 'cypress' ? 0.15 : 0.42); // 사이프러스는 잎이 빽빽하다
       const imageMat = leafMaterial(imp.map, wind, 0, 0.6);
       const mine = all.filter((p) => p.species === species && Math.floor(p.seed * variants.length) === v);
       const chunks = new Map<string, Plant[]>();
