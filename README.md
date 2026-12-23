@@ -2,7 +2,7 @@
 
 Three.js + TypeScript + Vite로 만든 해안도로 아케이드 드리프트 레이싱. 지형, 차량, 텍스처는 모두 코드로 생성한다.
 
-바로 실행: https://gyuha.github.io/v-race/ (`main`에 push하면 테스트와 빌드를 거쳐 자동 배포된다)
+바로 실행: https://gyuha.com/v-race/ (`main`에 push하면 테스트와 빌드를 거쳐 자동 배포된다)
 
 [Task](https://taskfile.dev)로 실행한다. 의존성은 필요할 때 자동으로 설치된다.
 
