@@ -37,6 +37,8 @@ export class Car {
   offroad = false;
   /** 이번 step에서 벽에 부딪힌 속도 (없으면 0) */
   wallImpact = 0;
+  /** 벽에 닿아 있음 */
+  onWall = false;
   proj: TrackProjection = { s: 0, d: 0, index: 0 };
   /** 다른 차와 부딪힌 속도 (없으면 0) */
   carImpact = 0;
@@ -167,6 +169,7 @@ export class Car {
     const rel = this.yaw - Math.atan2(pose.tx, pose.tz);
     const extent = Math.abs(C.halfLength * Math.sin(rel)) + Math.abs(C.halfWidth * Math.cos(rel));
     const over = Math.abs(this.proj.d) - (this.track.wallOffset - extent);
+    this.onWall = over > 0;
     if (over <= 0) return;
 
     // 바깥쪽 법선

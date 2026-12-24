@@ -1,4 +1,5 @@
 import { Vector3 } from 'three';
+import { Sound } from './audio/sound';
 import { CONFIG, RIVALS } from './config';
 import { COURSES, type Course } from './courses';
 import { Hud } from './hud';
@@ -25,6 +26,7 @@ const stepper = new FixedStepper(1 / CONFIG.physicsHz);
 const hud = new Hud();
 const minimap = new Minimap();
 const chase = new ChaseCamera();
+const sound = new Sound();
 const world = new World(chase.camera, document.getElementById('view')!);
 const effects = new Effects();
 world.scene.add(effects.group);
@@ -52,6 +54,7 @@ const keyboard = new Keyboard(() => {
   race.reset(race.player);
   playerView.jump();
   chase.snap(playerView.target(1));
+  sound.play('reset', 0.28);
 });
 
 const menu = new Menu({
@@ -122,7 +125,22 @@ function startRace(next: Setup) {
   load(next, next.rivals);
   chase.snap(playerView.target(1));
   setMode('race');
+  sound.play('count', 0.3);
 }
+
+const muteHint = document.getElementById('mute')!;
+const showMute = () => (muteHint.textContent = sound.muted ? '소리 켜기' : '소리 끄기');
+showMute();
+addEventListener('keydown', (e) => {
+  if (e.code !== 'KeyM' || e.repeat || e.metaKey || e.ctrlKey) return;
+  sound.toggleMute();
+  showMute();
+});
+
+// 메뉴 소리: 항목 이동과 선택, 버튼
+addEventListener('change', () => sound.play('tick', 0.18));
+addEventListener('focusin', () => sound.play('tick', 0.18));
+addEventListener('click', (e) => (e.target as Element).closest('button') && sound.play('select', 0.25));
 
 addEventListener('keydown', (e) => {
   if (e.code !== 'Escape' || e.repeat) return;
@@ -133,18 +151,27 @@ addEventListener('keydown', (e) => {
 function step() {
   const dt = stepper.dt;
   const { player } = race;
+  const count = Math.ceil(race.countdown);
   const done = race.step(keyboard.read(), dt);
-  if (done.includes(player) && player.lap.laps <= race.options.laps) hud.lapDone(race, now);
+  if (Math.ceil(race.countdown) !== count) sound.play(race.started ? 'go' : 'count', 0.3);
+  if (done.includes(player) && player.lap.laps <= race.options.laps) {
+    hud.lapDone(race, now);
+    sound.play(player.finish !== null ? 'finish' : player.lap.lastLap === player.lap.bestLap ? 'best' : 'lap', 0.3);
+  }
 
   const { car } = player;
   const range = world.dust ? DUST_RANGE : EFFECT_RANGE;
   for (const { entry, view } of pairs) view.step(dt, Math.hypot(entry.car.x - car.x, entry.car.z - car.z) < range);
-  if (car.wallImpact) chase.shake(0.25 + car.wallImpact * 0.025);
+  if (car.wallImpact) {
+    chase.shake(0.25 + car.wallImpact * 0.025);
+    sound.play('clang', Math.min(0.9, 0.15 + car.wallImpact * 0.05), 0.9 + Math.random() * 0.25);
+  }
   if (car.carImpact > 2) {
     const dist = (e: Race['player']) => Math.hypot(e.car.x - car.x, e.car.z - car.z);
     const other = race.entries.filter((e) => e !== player).sort((a, b) => dist(a) - dist(b))[0];
     playerView.spark(other.car);
     chase.shake(0.2 + car.carImpact * 0.02);
+    sound.play('crunch', Math.min(0.9, 0.2 + car.carImpact * 0.05), 0.85 + Math.random() * 0.3);
   }
 
   const pose = track.at(car.proj.s);
@@ -156,10 +183,12 @@ function step() {
 const focus = new Vector3();
 let last = performance.now();
 let resultsAt = 0;
+let warnAt = 0;
 
 function frame(t: number) {
   const dt = Math.min(0.1, Math.max(0, (t - last) / 1000));
   last = t;
+  sound.update(mode, setup?.course.id, race, keyboard.read().throttle, chase.camera, dt);
   if (mode === 'loading') {
     requestAnimationFrame(frame);
     return;
@@ -179,6 +208,10 @@ function frame(t: number) {
 
   if (running) {
     hud.update(race, track.checkpoints.length, wrongWayTime > 0.5, now);
+    if (mode === 'race' && wrongWayTime > 0.5 && now > warnAt) {
+      sound.play('warn', 0.3);
+      warnAt = now + 1.2;
+    }
     minimap.update(race);
   }
   const { finish } = race.player;
@@ -198,7 +231,7 @@ requestAnimationFrame(frame);
 
 // 자동 주행 검증(scripts/)에서 상태를 읽기 위한 통로. 배포 빌드에는 포함되지 않는다.
 if (import.meta.env.DEV) {
-  const handle = { world, chase };
+  const handle = { world, chase, sound };
   Object.defineProperties(handle, {
     track: { get: () => track },
     race: { get: () => race },
